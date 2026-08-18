@@ -1,0 +1,142 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Entorno {
+  INTEGRACION
+  PRODUCCION
+}
+
+enum EstadoTaller {
+  PENDIENTE
+  EN_PROCESO
+  TERMINADO
+  ENTREGADO
+}
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  users     User[]
+  vehiculos Vehiculo[]
+  settings  DgtSettings?
+
+  @@map("companies")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  companyId String
+  email     String   @unique
+  name      String
+  password  String
+  createdAt DateTime @default(now())
+
+  company            Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdVehiculos   Vehiculo[]      @relation("VehiculoCreatedBy")
+  consultasRealizadas ConsultaEstado[] @relation("ConsultaBy")
+  anotacionesRealizadas Anotacion[]   @relation("AnotacionBy")
+
+  @@index([companyId])
+  @@map("users")
+}
+
+// Fila única por Company con la configuración de acceso a la API de la DGT.
+// dgtPasswordEnc se guarda cifrado (AES-256-GCM, ver src/lib/crypto.ts), nunca en claro.
+// Mientras baseUrl/usuario/password no estén todos rellenos, el cliente DGT opera en
+// modo demo (ver src/lib/dgt/client.ts).
+model DgtSettings {
+  id                 String   @id @default(cuid())
+  companyId          String   @unique
+  nifSolicitante     String?
+  cifSolicitante     String?
+  entorno            Entorno  @default(INTEGRACION)
+  baseUrlConsultar   String?
+  baseUrlOperaciones String?
+  dgtUsuario         String?
+  dgtPasswordEnc     String?
+  updatedAt          DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("dgt_settings")
+}
+
+model Vehiculo {
+  id            String       @id @default(cuid())
+  companyId     String
+  bastidor      String
+  nive          String
+  matricula     String?
+  clienteNombre String?
+  clienteCif    String?
+  fechaEntrada  DateTime
+  notas         String?
+  estadoTaller  EstadoTaller @default(PENDIENTE)
+  createdById   String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy  User             @relation("VehiculoCreatedBy", fields: [createdById], references: [id])
+  consultas  ConsultaEstado[]
+  anotaciones Anotacion[]
+
+  @@unique([companyId, nive])
+  @@index([companyId])
+  @@map("vehiculos")
+}
+
+// Historial de llamadas al servicio DGT "consultar estado" (/consultar/estado).
+model ConsultaEstado {
+  id               String   @id @default(cuid())
+  vehiculoId       String
+  estadoFinanciero String?
+  errorCodigo      String?
+  errorDescripcion String?
+  demo             Boolean  @default(false)
+  consultadoById   String
+  consultadoAt     DateTime @default(now())
+
+  vehiculo     Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade)
+  consultadoBy User     @relation("ConsultaBy", fields: [consultadoById], references: [id])
+
+  @@index([vehiculoId])
+  @@map("consultas_estado")
+}
+
+// Historial de llamadas al servicio DGT "anotar" (/operaciones/anotar).
+// respuesta guarda el DatosSimpleEITVDTO completo devuelto por la DGT cuando hay éxito.
+model Anotacion {
+  id                 String   @id @default(cuid())
+  vehiculoId         String
+  facturaNumero      String?
+  facturaFecha       String?
+  facturaImporte     String?
+  concesionarioCif   String?
+  concesionarioIdent String?
+  financieraCif      String?
+  financieraIdent    String?
+  respuesta          Json?
+  errorCodigo        String?
+  errorDescripcion   String?
+  demo               Boolean  @default(false)
+  realizadoById      String
+  realizadoAt        DateTime @default(now())
+
+  vehiculo    Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade)
+  realizadoBy User     @relation("AnotacionBy", fields: [realizadoById], references: [id])
+
+  @@index([vehiculoId])
+  @@map("anotaciones")
+}
